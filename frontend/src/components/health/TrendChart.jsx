@@ -19,10 +19,12 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
  *              mean: null hides the second line
  *   format     fn(value, { unit }) → string, for values that aren't a wellness field
  *              (strength progress); `field` is then only a name
+ *   marks      [{ date, className }] — short ticks along the bottom (marked days)
+ *   onPick     fn(iso) — clicking the chart picks the day under the cursor
  */
 export default function TrendChart({
   field, series, domain, band = null, height = 120,
-  dotRadius = 1.75, dotOpacity = 0.3, labels = {}, format = null,
+  dotRadius = 1.75, dotOpacity = 0.3, labels = {}, format = null, marks = null, onPick = null,
 }) {
   const fmt = format ?? ((v, opts) => formatValue(field, v, opts))
   const disp = format ? (v => v) : (v => displayValue(field, v))
@@ -65,7 +67,7 @@ export default function TrendChart({
       ticks = ticks.filter((_, i) => i % every === 0)
     }
     const raw = series.map(p => p.value)
-    return { points, line, area, ticks, yLo: y(Math.min(...raw)), yHi: y(Math.max(...raw)) }
+    return { x, points, line, area, ticks, yLo: y(Math.min(...raw)), yHi: y(Math.max(...raw)) }
   }, [series, domain, band, field, iw, ih, height, format])
 
   function onMove(e) {
@@ -83,7 +85,9 @@ export default function TrendChart({
 
   return (
     <div ref={ref} className="relative select-none">
-      <svg width={width} height={height} onMouseMove={onMove} onMouseLeave={() => setHover(null)} className="block">
+      <svg width={width} height={height} onMouseMove={onMove} onMouseLeave={() => setHover(null)}
+           onClick={onPick ? () => hover && onPick(hover.date) : undefined}
+           className={onPick ? 'block cursor-pointer' : 'block'}>
         <g transform={`translate(${PAD.left},${PAD.top})`}>
           {geo && <>
             {geo.area && <path d={geo.area} className="fill-gray-200/70 dark:fill-gray-700/40" />}
@@ -107,6 +111,9 @@ export default function TrendChart({
               <text x={iw} y={ih + 14} textAnchor="end" className="fill-gray-400 text-[10px]">{dayLabel(domain[1])}</text>
             </>}
 
+            {marks?.map(m => (
+              <rect key={m.date} x={geo.x(m.date) - 1.5} y={ih - 4} width={3} height={4} rx={1} className={m.className} />
+            ))}
             {geo.points.map(p => (
               <circle key={p.date} cx={p.px} cy={p.py} r={dotRadius} className="fill-brand-500" opacity={dotOpacity} />
             ))}

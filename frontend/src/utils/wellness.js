@@ -211,7 +211,7 @@ export function rollingMean(days, field, window = 7) {
     const t = parseDay(d.date).getTime()
     recent.push({ t, v })
     while (recent.length && t - recent[0].t >= window * 86_400_000) recent.shift()
-    out.push({ date: d.date, value: v, mean: recent.reduce((s, p) => s + p.v, 0) / recent.length })
+    out.push({ date: d.date, value: v, mean: recent.reduce((s, p) => s + p.v, 0) / recent.length, sick: d.status === 'sick' })
   }
   return out
 }
@@ -234,7 +234,8 @@ export function compareToUsual(series, field, { recent = 7, baseline = 28 } = {}
   const from = addDays(last, -(recent - 1))
   const baseFrom = addDays(from, -baseline)
   const now = series.filter(p => p.date >= from).map(p => p.value)
-  const base = series.filter(p => p.date >= baseFrom && p.date < from).map(p => p.value)
+  // Days marked sick never count towards "usual".
+  const base = series.filter(p => p.date >= baseFrom && p.date < from && !p.sick).map(p => p.value)
   if (!now.length || base.length < 5) return null
 
   const current = mean(now), usual = mean(base)
@@ -275,7 +276,7 @@ export function usualBand(series, window = 28) {
       const m = mean(vs), sd = sdOf(vs)
       out.push({ date: p.date, lo: m - sd, hi: m + sd })
     }
-    recent.push({ t, v: p.value })
+    if (!p.sick) recent.push({ t, v: p.value })   // sick days stay out of the usual range
   }
   return out
 }
