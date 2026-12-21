@@ -1,7 +1,7 @@
 import { Link, useLocation } from 'react-router'
 import {
   Activity, Trophy, ChartNoAxesColumn, Settings, Sun, Moon, RefreshCw, Bike, Flag,
-  CalendarDays, FlaskConical, CircleCheckBig, CircleExclamationPoint, X, Ellipsis, WifiOff, HeartPulse,
+  CalendarDays, FlaskConical, CircleCheckBig, CircleExclamationPoint, X, Ellipsis, WifiOff, HeartPulse, LayoutDashboard,
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useTheme } from '../hooks/useTheme'
@@ -23,14 +23,15 @@ import { useServerUnreachable } from '../hooks/useApi'
 
 // `primary: true` earns a slot in the phone tab bar.
 export const NAV_ITEMS = [
-  { to: '/',              label: 'Workouts', short: 'Workouts', icon: Activity,     exact: true, primary: true },
-  { to: '/stats',         label: 'Stats',    short: 'Stats',    icon: ChartNoAxesColumn,    primary: true },
-  { to: '/races',         label: 'Races',    short: 'Races',    icon: Trophy,       primary: true },
+  { to: '/',              label: 'Dashboard',short: 'Dashboard',icon: LayoutDashboard, exact: true, primary: true },
+  { to: '/workouts',      label: 'Workouts', short: 'Workouts', icon: Activity,     primary: true },
+  { to: '/stats',         label: 'Stats',    short: 'Stats',    icon: ChartNoAxesColumn },
+  { to: '/races',         label: 'Races',    short: 'Races',    icon: Trophy },
   { to: '/gear',          label: 'Gear',     short: 'Gear',     icon: Bike },
   { to: '/conqueror',     label: 'Conqueror',short: 'Conqueror',icon: Flag },
   { to: '/race-calendar', label: 'Race Cal', short: 'Calendar', icon: CalendarDays },
   { to: '/runlab',        label: 'RunLab',   short: 'RunLab',   icon: FlaskConical },
-  { to: '/health',        label: 'Health',   short: 'Health',   icon: HeartPulse },
+  { to: '/health',        label: 'Health',   short: 'Health',   icon: HeartPulse,   primary: true },
   { to: '/settings',      label: 'Settings', short: 'Settings', icon: Settings },
 ]
 
@@ -169,14 +170,15 @@ export default function AppShell({ children }) {
                 key={to}
                 to={to}
                 className={clsx(
-                  'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors',
+                  'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors',
                   isActive({ to, exact }, pathname)
                     ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/20 dark:text-brand-400'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800',
                 )}
               >
                 <Icon size={15} />
-                <span className="hidden lg:inline">{label}</span>
+                {/* Ten destinations only fit with labels from 1280 px; icons below that. */}
+                <span className="hidden xl:inline">{label}</span>
               </Link>
             ))}
           </nav>

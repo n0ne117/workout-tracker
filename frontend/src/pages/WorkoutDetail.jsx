@@ -308,7 +308,7 @@ export default function WorkoutDetail() {
     setDeleting(true)
     try {
       await api.delete(`/workouts/${id}`)
-      navigate('/')
+      navigate('/workouts')
     } catch (e) {
       alert(e.message)
       setDeleting(false)
@@ -339,7 +339,7 @@ export default function WorkoutDetail() {
 
   if (error) return (
     <div className="max-w-4xl mx-auto space-y-4">
-      <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">
+      <Link to="/workouts" className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">
         <ArrowLeft size={16} /> Back
       </Link>
       <div className="card p-6 flex items-center gap-3 text-red-500">
@@ -367,7 +367,7 @@ export default function WorkoutDetail() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      <Link to={fromRaces ? '/races' : '/'} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors">
+      <Link to={fromRaces ? '/races' : '/workouts'} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors">
         <ArrowLeft size={16} /> {fromRaces ? 'Back to races' : 'Back to workouts'}
       </Link>
 

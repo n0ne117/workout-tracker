@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router'
 import AppShell from './components/AppShell'
 import Dashboard from './pages/Dashboard'
+import Workouts from './pages/Workouts'
 import WorkoutDetail from './pages/WorkoutDetail'
 import Races from './pages/Races'
 import Stats from './pages/Stats'
@@ -30,6 +31,7 @@ export default function App() {
       <AppShell>
         <Routes>
           <Route path="/"              element={<Dashboard />} />
+          <Route path="/workouts"      element={<Workouts />} />
           <Route path="/workouts/:id"  element={<WorkoutDetail />} />
           <Route path="/races"         element={<Races />} />
           <Route path="/stats"         element={<Stats />} />

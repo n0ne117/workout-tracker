@@ -1,214 +1,414 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import WorkoutTable, { loadCollapsed, saveCollapsed, groupWorkouts, defaultCollapsed } from '../components/WorkoutTable'
-import FilterBar from '../components/FilterBar'
-import { api, buildWorkoutQuery } from '../hooks/useApi'
-import { WORKOUTS_CHANGED } from '../hooks/useIntervalsSync'
-import { isoDate } from '../utils/format'
-import { LoaderCircle, ListChecks } from 'lucide-react'
-import BulkActionBar from '../components/BulkActionBar'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { LoaderCircle, RefreshCw, Moon, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
+import { api } from '../hooks/useApi'
+import { WORKOUTS_CHANGED, WELLNESS_CHANGED } from '../hooks/useIntervalsSync'
+import { formatDistance, formatDurationLong, relativeDay } from '../utils/format'
+import { meta, formatValue, rollingMean, compareToUsual, parseDay } from '../utils/wellness'
+import SportIcon from '../components/SportIcon'
+import { Verdict } from '../components/health/Verdict'
+import InfoTip from '../components/runlab/InfoTip'
 
-const PAGE_SIZE = 500
+const WELLNESS_DAYS = 60
+const longDate = iso => parseDay(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+const shortDate = iso => parseDay(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 
-function currentMonthRange() {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = now.getMonth()
-  const dateFrom = isoDate(new Date(year, month, 1))
-  const dateTo = isoDate(new Date(year, month + 1, 0))
-  return { dateFrom, dateTo }
-}
-
+/** The home page: recovery this morning, last night's sleep, this week's training. */
 export default function Dashboard() {
-  const [filters, setFilters] = useState({ page: 1, pageSize: PAGE_SIZE, ...currentMonthRange() })
-  const [workouts, setWorkouts] = useState([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [dash, setDash] = useState(null)
+  const [wellness, setWellness] = useState(null)
   const [error, setError] = useState(null)
-  const [collapsed, setCollapsed] = useState(loadCollapsed)
-  const [selectMode, setSelectMode] = useState(false)
-  const [selected, setSelected] = useState(() => new Set())
-  // Bumped by every full reload. A response that comes back after a newer
-  // request started is for filters no longer on screen — typing "tempo"
-  // fires one per keystroke, and the slow "te" must not land last.
-  const requestSeq = useRef(0)
+  const [refreshing, setRefreshing] = useState(false)
 
-  // Full reload whenever filters change (page resets to 1)
   const load = useCallback(async () => {
-    const seq = ++requestSeq.current
-    setLoading(true)
-    setError(null)
     try {
-      const q = buildWorkoutQuery({ ...filters, page: 1, pageSize: PAGE_SIZE })
-      const res = await api.get(`/workouts?${q}`)
-      if (seq !== requestSeq.current) return
-      setWorkouts(res.items)
-      setTotal(res.total)
+      const [d, w] = await Promise.all([api.get('/dashboard'), api.get(`/wellness?days=${WELLNESS_DAYS}`)])
+      setDash(d)
+      setWellness(w)
+      setError(null)
     } catch (e) {
-      if (seq !== requestSeq.current) return
-      setError(typeof e.message === 'string' ? e.message : JSON.stringify(e.message))
-    } finally {
-      if (seq === requestSeq.current) setLoading(false)
+      setError(e.message)
     }
-  }, [filters])
+  }, [])
 
-  // Searches wait for a pause in typing; every other filter applies at once.
-  useEffect(() => {
-    const t = setTimeout(load, filters.search ? 250 : 0)
-    return () => clearTimeout(t)
-  }, [load, filters.search])
+  useEffect(() => { load() }, [load])
 
-  // A sync from the header that found new workouts: show them.
+  // The header's Sync brings new workouts and wellness; show them.
   useEffect(() => {
     window.addEventListener(WORKOUTS_CHANGED, load)
-    return () => window.removeEventListener(WORKOUTS_CHANGED, load)
+    window.addEventListener(WELLNESS_CHANGED, load)
+    return () => {
+      window.removeEventListener(WORKOUTS_CHANGED, load)
+      window.removeEventListener(WELLNESS_CHANGED, load)
+    }
   }, [load])
 
-  // Drop selections when the filters change: those ids are no longer on
-  // screen, and acting on rows you cannot see is how bulk tools go wrong.
-  useEffect(() => { setSelected(new Set()) }, [filters])
-
-  function exitSelectMode() {
-    setSelectMode(false)
-    setSelected(new Set())
-  }
-
-  async function loadMore() {
-    const seq = requestSeq.current
-    setLoadingMore(true)
+  async function refresh() {
+    setRefreshing(true)
     try {
-      const nextPage = Math.floor(workouts.length / PAGE_SIZE) + 1
-      const q = buildWorkoutQuery({ ...filters, page: nextPage, pageSize: PAGE_SIZE })
-      const res = await api.get(`/workouts?${q}`)
-      // The filters changed while this page loaded, so it no longer fits.
-      if (seq !== requestSeq.current) return
-      setWorkouts(prev => [...prev, ...res.items])
-      setTotal(res.total)
-    } catch (e) {
-      setError(typeof e.message === 'string' ? e.message : JSON.stringify(e.message))
-    } finally {
-      setLoadingMore(false)
-    }
+      await api.post('/wellness/sync', { days_back: 3 })
+    } catch { /* not connected, or offline: just reload what is here */ }
+    await load()
+    setRefreshing(false)
   }
 
-  function handleFilterChange(f) {
-    setFilters({ ...f, pageSize: PAGE_SIZE })
-  }
+  const series = useMemo(() => {
+    if (!wellness) return {}
+    return Object.fromEntries(wellness.fields.map(f => [f, rollingMean(wellness.days, f)]))
+  }, [wellness])
 
-  function toggle(key) {
-    setCollapsed(prev => {
-      // Flip what is actually on screen, not what happens to be stored.
-      // Groups with no stored entry take their state from defaultCollapsed(),
-      // so `!prev[key]` wrote "collapsed" onto something already displaying as
-      // collapsed — the first click did nothing and expanding took two.
-      const shown = prev[key] ?? defaultCollapsed(key)
-      const next = { ...prev, [key]: !shown }
-      saveCollapsed(next)
-      return next
-    })
-  }
+  if (error && !dash) return <div className="card p-6 text-sm text-red-600 dark:text-red-400">Could not load the dashboard: {error}</div>
+  if (!dash) return <div className="card p-10 flex justify-center"><LoaderCircle className="animate-spin text-gray-400" /></div>
 
-  const grouped = useMemo(() => groupWorkouts(workouts), [workouts])
-
-  const searching = !!(filters.search && filters.search.trim())
-
-  const allCollapsed = !searching && grouped.length > 0 && grouped.every(yEntry => {
-    const yKey = `y-${yEntry.year}`
-    return collapsed[yKey] ?? defaultCollapsed(yKey)
-  })
-
-  function collapseAll() {
-    const next = {}
-    for (const yEntry of grouped) {
-      next[`y-${yEntry.year}`] = true
-      for (const mEntry of yEntry.monthsArr) {
-        next[`m-${yEntry.year}-${mEntry.month}`] = true
-      }
-    }
-    setCollapsed(next)
-    saveCollapsed(next)
-  }
-
-  function expandAll() {
-    const next = {}
-    for (const yEntry of grouped) {
-      next[`y-${yEntry.year}`] = false
-      for (const mEntry of yEntry.monthsArr) {
-        next[`m-${yEntry.year}-${mEntry.month}`] = false
-      }
-    }
-    setCollapsed(next)
-    saveCollapsed(next)
-  }
-
-  const hasMore = workouts.length < total
-
-  const collapseControl = !loading && workouts.length > 0 ? (
-    <>
-      {!searching && (
-        <button
-          onClick={allCollapsed ? expandAll : collapseAll}
-          className="btn btn-secondary"
-        >
-          {allCollapsed ? 'Expand all' : 'Collapse all'}
-        </button>
-      )}
-      <button
-        onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-        className={clsx('btn gap-1.5', selectMode ? 'btn-primary' : 'btn-secondary')}
-        title="Select workouts for bulk actions"
-      >
-        <ListChecks size={15} />
-        <span className="hidden sm:inline">{selectMode ? 'Done' : 'Select'}</span>
-      </button>
-    </>
-  ) : null
+  const stale = dash.wellness_date && dash.wellness_date < dash.today
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Workouts</h1>
-        {!loading && (
-          <span className="text-sm text-gray-400">
-            {workouts.length < total ? `${workouts.length} of ${total}` : `${total} total`}
-          </span>
-        )}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{longDate(dash.today)}</h1>
+          {stale && (
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Latest health data is from {shortDate(dash.wellness_date)} — today's arrives once your watch has synced.
+            </p>
+          )}
+        </div>
+        <button onClick={refresh} disabled={refreshing} className="btn-secondary text-xs px-3 py-1.5"
+                title="Fetch the last few days of health data from Intervals.icu">
+          <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Refresh
+        </button>
       </div>
 
-      <FilterBar filters={filters} onChange={handleFilterChange} collapseControl={collapseControl} />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <RecoveryCard dash={dash} className="lg:col-span-2" />
+        <SleepCard series={series} today={dash.today} />
+      </div>
 
-      {error && (
-        <div className="card p-4 text-red-500 text-sm">{error}</div>
-      )}
+      <Glance series={series} today={dash.today} />
 
-      {loading ? (
-        <div className="flex justify-center py-12">
-          <LoaderCircle size={28} className="animate-spin text-brand-500" />
+      <TrainingCard dash={dash} />
+    </div>
+  )
+}
+
+// ── Recovery ──────────────────────────────────────────────────────────────────
+
+const BAND = {
+  high:  { ring: 'stroke-green-500', text: 'text-green-600 dark:text-green-400', bar: 'bg-green-500' },
+  good:  { ring: 'stroke-green-500', text: 'text-green-600 dark:text-green-400', bar: 'bg-green-500' },
+  usual: { ring: 'stroke-brand-500', text: 'text-brand-600 dark:text-brand-400', bar: 'bg-brand-500' },
+  low:   { ring: 'stroke-amber-500', text: 'text-amber-600 dark:text-amber-400', bar: 'bg-amber-500' },
+  poor:  { ring: 'stroke-red-500',   text: 'text-red-600 dark:text-red-400',     bar: 'bg-red-500' },
+}
+const bandOf = score => (score >= 70 ? 'high' : score >= 55 ? 'good' : score >= 45 ? 'usual' : score >= 30 ? 'low' : 'poor')
+
+const RECOVERY_INFO =
+  'Calculated each morning from your HRV (40 %), resting HR (25 %), sleep (25 %) and yesterday\'s training (10 %), ' +
+  'each compared with your own previous four weeks. 50 is an ordinary day for you; higher means better recovered. ' +
+  'Not Garmin\'s Body Battery — one value per morning from daily data.'
+
+function hours(secs) {
+  if (secs == null) return '—'
+  const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60)
+  return `${h}h ${String(m).padStart(2, '0')}m`
+}
+
+function componentDetail(c) {
+  const usual = c.usual
+  switch (c.key) {
+    case 'hrv': return `${Math.round(c.value)} ms · usual ${Math.round(usual)}`
+    case 'restingHR': return `${Math.round(c.value)} bpm · usual ${Math.round(usual)}`
+    case 'sleep': return `${hours(c.value)}${c.sleep_score != null ? ` · score ${Math.round(c.sleep_score)}` : ''}${usual ? ` · usual ${hours(usual)}` : ''}`
+    case 'strain': return c.value > 0 ? `Load ${Math.round(c.value)} yesterday · usual ${Math.round(usual)}/day` : 'Rest day yesterday'
+    default: return ''
+  }
+}
+
+function Ring({ score, band }) {
+  const r = 52, c = 2 * Math.PI * r
+  return (
+    <svg width="128" height="128" viewBox="0 0 128 128" className="shrink-0" role="img" aria-label={`Recovery ${score} of 100`}>
+      <circle cx="64" cy="64" r={r} fill="none" strokeWidth="10" className="stroke-gray-100 dark:stroke-gray-800" />
+      <circle cx="64" cy="64" r={r} fill="none" strokeWidth="10" strokeLinecap="round"
+              className={BAND[band].ring} strokeDasharray={`${(score / 100) * c} ${c}`} transform="rotate(-90 64 64)" />
+      <text x="64" y="64" textAnchor="middle" dominantBaseline="central" className="fill-gray-900 dark:fill-white text-[32px] font-bold">
+        {score}
+      </text>
+    </svg>
+  )
+}
+
+function RecoveryCard({ dash, className }) {
+  const rec = dash.recovery
+  return (
+    <div className={clsx('card p-5 space-y-4', className)}>
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="font-semibold text-gray-900 dark:text-white">Recovery</h2>
+        <InfoTip text={RECOVERY_INFO} />
+      </div>
+
+      {!rec ? (
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Not enough data for a recovery score yet. It needs about a week of HRV, resting HR or sleep from Intervals.icu.
+        </p>
+      ) : <>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+          <div className="flex items-center gap-4">
+            <Ring score={rec.score} band={rec.band} />
+            <div>
+              <p className={clsx('text-lg font-semibold', BAND[rec.band].text)}>{rec.label}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {rec.date === dash.today ? 'This morning' : shortDate(rec.date)} · 50 is an ordinary day for you
+              </p>
+              <ScoreHistory history={dash.recovery_history} today={dash.today} />
+            </div>
+          </div>
+          <ul className="flex-1 space-y-2 min-w-0">
+            {rec.components.map(c => (
+              <li key={c.key} className="grid grid-cols-[1fr_auto] gap-x-3 items-center">
+                <div className="min-w-0">
+                  <p className="text-sm text-gray-900 dark:text-white">{c.label}</p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">{componentDetail(c)}</p>
+                </div>
+                <Points points={c.points} />
+              </li>
+            ))}
+          </ul>
         </div>
-      ) : (
-        <WorkoutTable
-          workouts={workouts}
-          loading={false}
-          hasMore={hasMore}
-          loadingMore={loadingMore}
-          onLoadMore={loadMore}
-          search={filters.search || ''}
-          collapsed={collapsed}
-          onToggle={toggle}
-          selectMode={selectMode}
-          selected={selected}
-          onSelectionChange={setSelected}
-        />
-      )}
+        {dash.form && (
+          <p className="text-xs text-gray-500 dark:text-gray-400 border-t border-gray-100 dark:border-gray-800 pt-3">
+            Fitness {dash.form.ctl} · Fatigue {dash.form.atl} · Form <span className="font-medium text-gray-700 dark:text-gray-300">
+              {dash.form.tsb > 0 ? '+' : ''}{dash.form.tsb}</span>
+            <span className="text-gray-400"> — form above 0 means fresher than your recent training</span>
+          </p>
+        )}
+      </>}
+    </div>
+  )
+}
 
-      {selectMode && (
-        <BulkActionBar
-          selected={selected}
-          onClear={() => setSelected(new Set())}
-          onChanged={() => { setSelected(new Set()); load() }}
-        />
-      )}
+/** What one part added to or took from the score, as a bar around zero. */
+function Points({ points }) {
+  const width = `${Math.min(1, Math.abs(points) / 20) * 50}%`
+  return (
+    <div className="flex items-center gap-2">
+      <div className="relative h-2 w-20 rounded-full bg-gray-100 dark:bg-gray-800">
+        <div className="absolute left-1/2 -top-0.5 -bottom-0.5 w-px bg-gray-300 dark:bg-gray-600" />
+        <div className={clsx('absolute top-0 bottom-0', points >= 0 ? 'bg-green-500 rounded-r-full' : 'bg-red-500 rounded-l-full')}
+             style={points >= 0 ? { left: '50%', width } : { right: '50%', width }} />
+      </div>
+      <span className="w-9 text-right text-xs tabular-nums text-gray-700 dark:text-gray-300">
+        {Math.round(points) > 0 ? '+' : Math.round(points) < 0 ? '−' : '±'}{Math.abs(Math.round(points))}
+      </span>
+    </div>
+  )
+}
+
+function ScoreHistory({ history, today }) {
+  return (
+    <div className="mt-2">
+      <div className="flex items-end gap-0.5 h-8" aria-label="Recovery over the last two weeks">
+        {history.map(h => (
+          <div key={h.date} title={`${shortDate(h.date)}: ${h.score ?? 'no score'}`}
+               className={clsx('w-2 rounded-sm', h.score == null ? 'bg-gray-100 dark:bg-gray-800' : BAND[bandOf(h.score)].bar,
+                 h.date !== today && 'opacity-60')}
+               style={{ height: `${h.score == null ? 8 : Math.max(8, h.score)}%` }} />
+        ))}
+      </div>
+      <p className="text-[10px] text-gray-400 mt-0.5">last 14 days</p>
+    </div>
+  )
+}
+
+// ── Sleep ─────────────────────────────────────────────────────────────────────
+
+const QUALITY = { 1: 'Great', 2: 'Good', 3: 'Average', 4: 'Poor' }
+
+function SleepCard({ series, today }) {
+  const sleep = series.sleepSecs ?? []
+  const last = sleep[sleep.length - 1]
+  const at = date => p => p.date === date
+  const score = last && series.sleepScore?.find(at(last.date))
+  const quality = last && series.sleepQuality?.find(at(last.date))
+  const cmp = last ? compareToUsual(sleep, 'sleepSecs', { recent: 1 }) : null
+  const nights = sleep.slice(-7)
+  const top = Math.max(9 * 3600, ...nights.map(n => n.value))
+
+  return (
+    <Link to="/health/sleepSecs" className="card p-5 space-y-3 group hover:border-brand-300 dark:hover:border-brand-700 transition-colors">
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5"><Moon size={16} className="text-brand-500" /> Sleep</h2>
+        <ChevronRight size={15} className="text-gray-300 group-hover:text-brand-500 dark:text-gray-600" />
+      </div>
+      {!last ? (
+        <p className="text-sm text-gray-500 dark:text-gray-400">No sleep data yet.</p>
+      ) : <>
+        <div>
+          <p className="text-3xl font-bold text-gray-900 dark:text-white">{hours(last.value)}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {last.date === today ? 'Last night' : `Night to ${shortDate(last.date)}`}
+            {score && ` · score ${Math.round(score.value)}`}
+            {quality && ` · ${QUALITY[quality.value] ?? quality.value}`}
+          </p>
+        </div>
+        {/* Duration only, said plainly: a red "worse" beside a great sleep score read as a contradiction. */}
+        {cmp && (
+          <p className="text-xs text-gray-600 dark:text-gray-300">
+            {Math.abs(cmp.delta) < 600 ? 'About your usual length' :
+              `${formatDurationLong(Math.abs(cmp.delta))} ${cmp.delta > 0 ? 'longer' : 'shorter'} than usual`}
+            <span className="text-gray-400"> · usual {hours(cmp.usual)}</span>
+          </p>
+        )}
+        <div>
+          <div className="relative flex items-end gap-1.5 h-20">
+            {cmp && <div className="absolute left-0 right-0 h-px bg-gray-300 dark:bg-gray-600" style={{ bottom: `${(cmp.usual / top) * 100}%` }} title="your usual" />}
+            {nights.map((n, i) => (
+              <div key={n.date} className="flex-1 flex flex-col items-center gap-1 h-full justify-end" title={`${shortDate(n.date)}: ${hours(n.value)}`}>
+                <div className={clsx('w-full rounded-t', i === nights.length - 1 ? 'bg-brand-600 dark:bg-brand-500' : 'bg-brand-500/40')}
+                     style={{ height: `${(n.value / top) * 100}%` }} />
+              </div>
+            ))}
+          </div>
+          <div className="flex gap-1.5 mt-1">
+            {nights.map(n => <span key={n.date} className="flex-1 text-center text-[10px] text-gray-400">{parseDay(n.date).toLocaleDateString(undefined, { weekday: 'narrow' })}</span>)}
+          </div>
+          <p className="text-[10px] text-gray-400 mt-1">last 7 nights · line: your usual</p>
+        </div>
+      </>}
+    </Link>
+  )
+}
+
+// ── At a glance ───────────────────────────────────────────────────────────────
+
+const GLANCE = [
+  { field: 'restingHR' },
+  { field: 'hrv' },
+  { field: 'weight', recent: 7, note: '7-day average' },
+  { field: 'steps', completeDay: true },
+]
+
+function Glance({ series, today }) {
+  const tiles = GLANCE.map(g => {
+    let s = series[g.field]
+    if (!s?.length) return null
+    // Today's steps are still counting in the morning: show the last full day.
+    if (g.completeDay) s = s.filter(p => p.date < today)
+    if (!s.length) return null
+    const last = s[s.length - 1]
+    const cmp = compareToUsual(s, g.field, { recent: g.recent ?? 1 })
+    return { ...g, last, cmp, value: g.recent ? cmp?.current ?? last.mean : last.value }
+  }).filter(Boolean)
+  if (!tiles.length) return null
+
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {tiles.map(t => (
+        <Link key={t.field} to={`/health/${t.field}`}
+              className="card p-4 flex flex-col group hover:border-brand-300 dark:hover:border-brand-700 transition-colors">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide">{meta(t.field).label}</p>
+            <ChevronRight size={15} className="text-gray-300 group-hover:text-brand-500 dark:text-gray-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-gray-900 dark:text-white leading-none">
+            {formatValue(t.field, t.value, { unit: false, average: !!t.recent })}
+            {meta(t.field).unit && <span className="ml-1 text-sm font-medium text-gray-400">{meta(t.field).unit}</span>}
+          </p>
+          <p className="mt-1.5 text-[11px] text-gray-400 dark:text-gray-500">
+            {t.note ?? relativeDay(t.last.date)}{t.cmp && <> · usual {formatValue(t.field, t.cmp.usual, { average: true })}</>}
+          </p>
+          <div className="mt-auto pt-2.5">{t.cmp && <Verdict verdict={t.cmp.verdict} />}</div>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+// ── Training ──────────────────────────────────────────────────────────────────
+
+function TrainingCard({ dash }) {
+  const { this_week: now, last_week: before, workouts, today } = dash
+  const totals = [
+    { label: 'Sessions', now: now.count, before: before.count, fmt: v => v },
+    { label: 'Time', now: now.seconds, before: before.seconds, fmt: formatDurationLong },
+    { label: 'Distance', now: now.distance_km * 1000, before: before.distance_km * 1000, fmt: v => formatDistance(v, { compact: true }) },
+    { label: 'Load', now: now.load, before: before.load, fmt: v => Math.round(v) },
+  ]
+  const top = Math.max(30, ...now.days.map(d => d.minutes), ...before.days.map(d => d.minutes))
+
+  return (
+    <div className="card p-5 space-y-5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold text-gray-900 dark:text-white">Training — this week vs last</h2>
+        <Link to="/workouts" className="text-xs text-brand-600 dark:text-brand-400 hover:underline">All workouts</Link>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {totals.map(t => (
+          <div key={t.label} className="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-2.5">
+            <p className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide">{t.label}</p>
+            <p className="text-lg font-bold text-gray-900 dark:text-white">{t.now ? t.fmt(t.now) : '—'}</p>
+            <p className="text-[11px] text-gray-500 dark:text-gray-400">last week {t.before ? t.fmt(t.before) : '—'}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Mon–Sun, minutes trained: last week behind, this week in front. */}
+      <div>
+        <div className="grid grid-cols-7 gap-2 h-28 items-end">
+          {now.days.map((d, i) => {
+            const prev = before.days[i]
+            const future = d.date > today
+            return (
+              <div key={d.date} className="h-full flex items-end justify-center gap-0.5"
+                   title={`${shortDate(d.date)}: ${d.minutes} min (last week ${prev.minutes} min)`}>
+                <div className="w-1/3 rounded-t bg-gray-300 dark:bg-gray-600" style={{ height: `${(prev.minutes / top) * 100}%` }} />
+                <div className={clsx('w-1/3 rounded-t', future ? 'bg-transparent' : 'bg-brand-600 dark:bg-brand-500')}
+                     style={{ height: `${(d.minutes / top) * 100}%` }} />
+              </div>
+            )
+          })}
+        </div>
+        <div className="grid grid-cols-7 gap-2 mt-1">
+          {now.days.map(d => (
+            <span key={d.date} className={clsx('text-center text-[11px]',
+              d.date === today ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-400')}>
+              {parseDay(d.date).toLocaleDateString(undefined, { weekday: 'short' })}
+            </span>
+          ))}
+        </div>
+        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1.5 flex items-center gap-3">
+          <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-brand-600 dark:bg-brand-500" /> this week</span>
+          <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-gray-300 dark:bg-gray-600" /> last week</span>
+          <span>· minutes per day</span>
+        </p>
+      </div>
+
+      <div>
+        <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide mb-1">This week</p>
+        {workouts.length === 0 ? (
+          <p className="text-sm text-gray-500 dark:text-gray-400">No workouts yet this week.</p>
+        ) : (
+          <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+            {workouts.map(w => (
+              <li key={w.id}>
+                <Link to={`/workouts/${w.id}`} className="flex items-center gap-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800/50 -mx-2 px-2 rounded-lg">
+                  <SportIcon sport={w.sport} size={28} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-gray-900 dark:text-white truncate">{w.title}</p>
+                    <p className="text-[11px] text-gray-500 dark:text-gray-400">{relativeDay(w.started_at)}</p>
+                  </div>
+                  <div className="text-right text-xs tabular-nums text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                    <p>{formatDurationLong(w.moving_time_seconds)}{w.distance_meters ? ` · ${formatDistance(w.distance_meters, { compact: true })}` : ''}</p>
+                    {w.load != null && <p className="text-[11px] text-gray-400">load {Math.round(w.load)}</p>}
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

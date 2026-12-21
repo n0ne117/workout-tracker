@@ -47,6 +47,8 @@ def _week(db: Session, start: date, end: date, loads: dict) -> dict:
         "start": start.isoformat(), "end": end.isoformat(),
         "count": len(workouts),
         "minutes": sum(x["minutes"] for x in days),
+        # Exact, so the total formats like each workout's own time does.
+        "seconds": sum((w.moving_time_seconds or w.duration_seconds or 0) for w in workouts),
         "distance_km": round(sum((w.distance_meters or 0) for w in workouts) / 1000, 1),
         "load": round(sum(x["load"] for x in days), 1),
         "days": days,

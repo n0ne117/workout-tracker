@@ -394,7 +394,7 @@ function CardView({ rows, onToggle, linkState, selection }) {
 }
 
 // Accepts optional controlled props (collapsed + onToggle) from a parent that
-// wants to own the state (Dashboard). Falls back to internal state when not
+// wants to own the state (the Workouts page). Falls back to internal state when not
 // provided (Races page, etc.).
 export default function WorkoutTable({
   workouts, loading, hasMore, loadingMore, onLoadMore, search = '', linkState,
