@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.14.0
+
+### Added
+
+- **Dashboard as the home page.** Opens on how you're doing today:
+  - **Recovery**, a daily 0–100 score from your HRV, resting HR, sleep and
+    yesterday's training, each compared with your own previous four weeks
+    (50 is an ordinary day). It shows what raised or lowered it, the last two
+    weeks, and your current form.
+  - **Last night's sleep** against your usual, with the last seven nights.
+  - **At a glance:** resting HR, HRV, weight and yesterday's steps.
+  - **Training this week vs last week**, day by day, with this week's
+    workouts.
+
+### Changed
+
+- The workout list moved to **/workouts**. On phones the tab bar is now
+  Dashboard, Workouts, Health and More.
+
 ## 1.13.2
 
 ### Security
