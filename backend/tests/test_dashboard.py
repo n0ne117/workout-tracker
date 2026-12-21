@@ -97,3 +97,66 @@ def test_a_very_long_night_is_not_extra_recovery():
     very_long = recovery(days, {}, TODAY)
     sleep = lambda r: next(c for c in r["components"] if c["key"] == "sleep")["z"]
     assert sleep(very_long) <= 1.0 and very_long["score"] <= long_ish["score"] + 2
+
+
+# ── Day markers ─────────────────────────────────────────────────────────────────
+
+def test_sick_days_stay_out_of_the_baseline():
+    days = _history()
+    # A week of illness inside the baseline: high resting HR, low HRV.
+    sick = {TODAY - timedelta(days=i) for i in range(1, 8)}
+    for d in sick:
+        days[d] = {**days[d], "hrv": 30, "restingHR": 62}
+    days[TODAY] = {"hrv": 55, "restingHR": 48, "sleepSecs": 7.3 * 3600, "sleepScore": 80}
+    with_sick = recovery(days, {}, TODAY)
+    clean = recovery(days, {}, TODAY, exclude=sick)
+    hrv = lambda r: next(c for c in r["components"] if c["key"] == "hrv")
+    # Counting the sick week drags "usual" down, so a normal morning looks great.
+    assert hrv(with_sick)["usual"] < hrv(clean)["usual"]
+    assert abs(clean["score"] - 50) < abs(with_sick["score"] - 50)
+
+
+def test_day_status_api(client):
+    today = date.today()
+    assert client.put(f"/api/day-status/{today}", json={"status": "sick"}).json() == {"date": today.isoformat(), "status": "sick"}
+    assert client.put(f"/api/day-status/{today}", json={"status": "grumpy"}).status_code == 422
+    assert client.put(f"/api/day-status/{today + timedelta(days=1)}", json={"status": "fit"}).status_code == 422
+    client.put(f"/api/day-status/{today - timedelta(days=1)}", json={"status": "fit"})
+    assert [s["status"] for s in client.get("/api/day-status?days=7").json()] == ["fit", "sick"]
+    client.delete(f"/api/day-status/{today}")
+    assert [s["status"] for s in client.get("/api/day-status").json()] == ["fit"]
+
+
+def test_dashboard_for_an_earlier_day_and_recovery_history(client, db):
+    today = date.today()
+    base = _history()
+    for d, v in base.items():
+        db.add(WellnessDay(date=today - (TODAY - d), data=v))
+    db.add(WellnessDay(date=today, data={"hrv": 60, "restingHR": 46, "sleepSecs": 28000, "sleepScore": 88}))
+    db.commit()
+    yesterday = today - timedelta(days=1)
+    client.put(f"/api/day-status/{yesterday}", json={"status": "sick"})
+
+    body = client.get(f"/api/dashboard?date={yesterday}").json()
+    assert body["date"] == yesterday.isoformat() and body["today"] == today.isoformat()
+    assert body["status"] == "sick" and body["wellness_date"] == yesterday.isoformat()
+    assert body["recovery_history"][-1]["date"] == yesterday.isoformat()
+    # A future date shows today.
+    assert client.get(f"/api/dashboard?date={today + timedelta(days=5)}").json()["date"] == today.isoformat()
+
+    hist = client.get("/api/dashboard/recovery?days=10").json()["days"]
+    assert len(hist) == 10 and hist[-1]["date"] == today.isoformat()
+    assert next(h for h in hist if h["date"] == yesterday.isoformat())["status"] == "sick"
+
+    rows = client.get("/api/wellness?days=3").json()["days"]
+    assert next(r for r in rows if r["date"] == yesterday.isoformat())["status"] == "sick"
+    assert "status" not in client.get("/api/wellness?days=3").json()["fields"]
+
+
+def test_full_backup_keeps_day_markers(client):
+    client.put(f"/api/day-status/{date.today()}", json={"status": "fit"})
+    payload = client.get("/api/backup/full").content
+    client.delete(f"/api/day-status/{date.today()}")
+    r = client.post("/api/backup/restore", files={"file": ("b.zip", payload, "application/zip")}).json()
+    assert r["stats"]["restored"]["day_status"] == 1
+    assert client.get("/api/day-status").json() == [{"date": date.today().isoformat(), "status": "fit"}]

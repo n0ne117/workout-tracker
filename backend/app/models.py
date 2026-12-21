@@ -193,6 +193,18 @@ class StrengthTemplate(Base):
     created_at   = Column(DateTime, server_default=func.now())
 
 
+DAY_STATUSES = ["fit", "normal", "sick"]
+
+
+class DayStatus(Base):
+    """How you felt on a day, set by hand. Sick days stay out of every baseline."""
+    __tablename__ = "day_status"
+
+    date       = Column(Date, primary_key=True)
+    status     = Column(String, nullable=False)   # fit | normal | sick
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class WellnessDay(Base):
     """
     One day of Intervals.icu wellness data — resting HR, HRV, sleep, weight,

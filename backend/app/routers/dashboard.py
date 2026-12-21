@@ -4,13 +4,14 @@ against last week's. Sleep and the at-a-glance metrics come from
 /api/wellness on the page itself, which already knows how to explain them.
 """
 from datetime import date, datetime, timedelta
+from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Workout, WorkoutMetrics, WellnessDay
+from app.models import DayStatus, Workout, WorkoutMetrics, WellnessDay
 from app.services.recovery import BASELINE_DAYS, recovery
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -56,29 +57,39 @@ def _week(db: Session, start: date, end: date, loads: dict) -> dict:
     }
 
 
-@router.get("")
-def dashboard(db: Session = Depends(get_db)):
-    today = date.today()
+def _statuses(db: Session, since: date, until: date) -> dict:
+    return {s.date: s.status for s in
+            db.query(DayStatus).filter(DayStatus.date >= since, DayStatus.date <= until)}
 
-    # ── Recovery: the latest morning with wellness data, and the days before ──
-    since = today - timedelta(days=BASELINE_DAYS + HISTORY_DAYS + 1)
-    days = {w.date: dict(w.data) for w in db.query(WellnessDay).filter(WellnessDay.date >= since)}
+
+@router.get("")
+def dashboard(on: Optional[date] = Query(None, alias="date"), db: Session = Depends(get_db)):
+    """The dashboard as of `date` (today when omitted): that morning, that week."""
+    today = date.today()
+    on = min(on or today, today)
+
+    # ── Recovery: the latest morning with wellness data up to `on` ───────────
+    since = on - timedelta(days=BASELINE_DAYS + HISTORY_DAYS + 1)
+    days = {w.date: dict(w.data) for w in
+            db.query(WellnessDay).filter(WellnessDay.date >= since, WellnessDay.date <= on)}
     loads = _daily_loads(db, since)
-    latest = max((d for d in days if d <= today), default=None)
+    statuses = _statuses(db, since, on)
+    sick = {d for d, s in statuses.items() if s == "sick"}
+    latest = max(days, default=None)
     history = []
     for i in range(HISTORY_DAYS - 1, -1, -1):
-        d = today - timedelta(days=i)
-        r = recovery(days, loads, d)
-        history.append({"date": d.isoformat(), "score": r["score"] if r else None})
-    current = recovery(days, loads, latest) if latest else None
+        d = on - timedelta(days=i)
+        r = recovery(days, loads, d, exclude=sick)
+        history.append({"date": d.isoformat(), "score": r["score"] if r else None, "status": statuses.get(d)})
+    current = recovery(days, loads, latest, exclude=sick) if latest else None
 
     form = None
     if latest and days[latest].get("ctl") is not None and days[latest].get("atl") is not None:
         ctl, atl = days[latest]["ctl"], days[latest]["atl"]
         form = {"ctl": round(ctl, 1), "atl": round(atl, 1), "tsb": round(ctl - atl, 1)}
 
-    # ── Training: this week (Monday to today) against all of last week ───────
-    monday = today - timedelta(days=today.weekday())
+    # ── Training: the week of `on` (Monday on) against the week before ───────
+    monday = on - timedelta(days=on.weekday())
     this_week = _week(db, monday, monday + timedelta(days=6), loads)
     last_week = _week(db, monday - timedelta(days=7), monday - timedelta(days=1), loads)
     workouts = this_week.pop("workouts")
@@ -87,7 +98,9 @@ def dashboard(db: Session = Depends(get_db)):
                db.query(WorkoutMetrics).filter(WorkoutMetrics.workout_id.in_([w.id for w in workouts]))} if workouts else {}
 
     return {
+        "date": on.isoformat(),
         "today": today.isoformat(),
+        "status": statuses.get(on),
         "wellness_date": latest.isoformat() if latest else None,
         "recovery": current,
         "recovery_history": history,
@@ -100,3 +113,34 @@ def dashboard(db: Session = Depends(get_db)):
             "distance_meters": w.distance_meters, "load": metrics.get(w.id),
         } for w in reversed(workouts)],
     }
+
+
+@router.get("/recovery")
+def recovery_history(days: Optional[int] = None, db: Session = Depends(get_db)):
+    """
+    The recovery score for every day with wellness data — the last `days`, or
+    all of it — with each day's marker. Sick days score as usual but stay out
+    of later days' baselines.
+    """
+    today = date.today()
+    first = today - timedelta(days=days - 1) if days else None
+    since = first - timedelta(days=BASELINE_DAYS + 1) if first else None
+    q = db.query(WellnessDay)
+    if since:
+        q = q.filter(WellnessDay.date >= since)
+    wellness = {w.date: dict(w.data) for w in q}
+    if not wellness:
+        return {"days": []}
+    start = since or min(wellness)
+    loads = _daily_loads(db, start)
+    statuses = _statuses(db, start, today)
+    sick = {d for d, s in statuses.items() if s == "sick"}
+    out = []
+    for d in sorted(wellness):
+        if first and d < first:
+            continue
+        r = recovery(wellness, loads, d, exclude=sick)
+        if r or d in statuses:
+            out.append({"date": d.isoformat(), "score": r["score"] if r else None,
+                        "band": r["band"] if r else None, "status": statuses.get(d)})
+    return {"days": out}

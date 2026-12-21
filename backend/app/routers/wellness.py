@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import AppSettings, Workout, WorkoutMetrics, WellnessDay
+from app.models import AppSettings, DayStatus, Workout, WorkoutMetrics, WellnessDay
 from app.services import wellness_service
 
 router = APIRouter(prefix="/api/wellness", tags=["wellness"])
@@ -58,6 +58,11 @@ def list_wellness(days: Optional[int] = None, db: Session = Depends(get_db)):
             row["trainingLoad"] = round(t.load, 1)
         if t.secs:
             row["trainingMinutes"] = round(t.secs / 60)
+
+    # The day marker rides along as text, so it never counts as a metric.
+    for s in db.query(DayStatus).filter(DayStatus.date >= since):
+        if s.date.isoformat() in rows:
+            rows[s.date.isoformat()]["status"] = s.status
 
     fields = sorted({
         k for r in rows.values() for k, v in r.items()

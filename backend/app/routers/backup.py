@@ -1,7 +1,7 @@
 import io
 import json
 import zipfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -9,7 +9,7 @@ from app.cache import invalidate_stats_cache
 from app.database import get_db
 from app.models import (
     Workout, GearItem, WorkoutGear, WorkoutMetrics, RaceEntry, ChallengeItem,
-    Exercise, StrengthSet, StrengthTemplate,
+    Exercise, StrengthSet, StrengthTemplate, DayStatus,
 )
 from app.services.timeutil import FILE_SOURCES, to_local, now_local
 
@@ -257,6 +257,9 @@ def backup_full(db: Session = Depends(get_db)):
                 {"name": t.name, "rounds": t.rounds, "exercise_ids": t.exercise_ids}
                 for t in db.query(StrengthTemplate).all()
             ],
+            "day_status.json": [
+                {"date": d.date.isoformat(), "status": d.status} for d in db.query(DayStatus).all()
+            ],
         },
         f"full_backup_{ts}.zip",
     )
@@ -427,6 +430,14 @@ async def restore_backup(file: UploadFile = File(...), db: Session = Depends(get
                 db.add(StrengthTemplate(name=row["name"], rounds=row.get("rounds") or 1, exercise_ids=ids))
                 count += 1
         stats["restored"]["strength_templates"] = count
+
+    # ── Day markers (fit / normal / sick) ────────────────────────────────────
+    if "day_status.json" in names and backup_type == "full":
+        db.query(DayStatus).delete()
+        rows = json.loads(zf.read("day_status.json"))
+        for row in rows:
+            db.add(DayStatus(date=date.fromisoformat(row["date"]), status=row["status"]))
+        stats["restored"]["day_status"] = len(rows)
 
     # ── Challenges ───────────────────────────────────────────────────────────
     if "challenges.json" in names and backup_type == "full":

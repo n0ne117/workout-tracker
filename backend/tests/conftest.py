@@ -22,7 +22,7 @@ from app.database import SessionLocal, engine, init_db
 from app.main import app
 
 TABLES = ("workout_metrics", "workout_gear", "strength_sets", "strength_templates", "workouts",
-          "gear_items", "race_calendar", "challenges", "wellness", "app_settings")
+          "gear_items", "race_calendar", "challenges", "wellness", "app_settings", "day_status")
 
 
 @pytest.fixture(scope="session")

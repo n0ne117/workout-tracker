@@ -62,16 +62,18 @@ def band(score: int) -> tuple:
     return BANDS[-1][1:]
 
 
-def recovery(days: dict, loads: dict, on: date) -> Optional[dict]:
+def recovery(days: dict, loads: dict, on: date, exclude=frozenset()) -> Optional[dict]:
     """
     The score for `on`. `days` maps dates to wellness dicts, `loads` maps
-    dates to that day's training load (missing = rest day). None when
-    there is too little data to say anything.
+    dates to that day's training load (missing = rest day). Dates in
+    `exclude` — days marked sick — are left out of the baseline, so a week
+    of fever doesn't redefine "usual". None when there is too little data
+    to say anything.
     """
     today = days.get(on)
     if not today:
         return None
-    window = [on - timedelta(days=i) for i in range(1, BASELINE_DAYS + 1)]
+    window = [d for d in (on - timedelta(days=i) for i in range(1, BASELINE_DAYS + 1)) if d not in exclude]
     past = [days[d] for d in window if d in days]
 
     def series(key):
