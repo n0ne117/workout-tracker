@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.15.0
+
+### Added
+- **Mark each day Fit, Normal or Sick** on the dashboard, today or any earlier day. Sick days are left out of your baselines (the recovery score's "usual" and the Health page's comparisons), so being ill doesn't shift what counts as normal. Markers stay in this app (they're not sent to Intervals.icu) and are included in full backups.
+- **Look at the dashboard for earlier days**: ‹ › next to the date, or tap a day in the 14-day recovery strip.
+- **Recovery over time**: open it from "Over time" on the recovery card. It shows your score each morning, the 7-day average, the days you marked and monthly averages. Tap the chart to open that day.
+
 ## 1.14.0
 
 ### Added
