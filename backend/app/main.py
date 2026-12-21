@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from app.database import init_db
-from app.routers import workouts, files, intervals, gear, challenges, race_calendar, backup, runlab, wellness, strength
+from app.routers import workouts, files, intervals, gear, challenges, race_calendar, backup, runlab, wellness, strength, dashboard
 
 
 class _SafeEncoder(json.JSONEncoder):
@@ -105,6 +105,7 @@ app.include_router(backup.router)
 app.include_router(runlab.router)
 app.include_router(wellness.router)
 app.include_router(strength.router)
+app.include_router(dashboard.router)
 
 
 SEED_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "challenges_seed.json"
